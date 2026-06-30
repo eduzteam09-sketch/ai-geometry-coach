@@ -1,6 +1,5 @@
 // @ts-nocheck
-import { useMemo } from 'react'; // Nhớ thêm dòng này ở đầu file
-import React, { useState, useEffect } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import {
   LineChart,
   Line,
@@ -13,7 +12,6 @@ import {
   RadarChart,
   PolarGrid,
   PolarAngleAxis,
-  PolarRadiusAxis,
 } from 'recharts';
 import {
   Brain,
@@ -23,7 +21,6 @@ import {
   AlertTriangle,
   CheckCircle,
   ChevronRight,
-  Play,
   BookOpen,
   Clock,
   Zap,
@@ -32,6 +29,7 @@ import {
   BarChart2,
   Check,
   ChevronDown,
+  LogOut
 } from 'lucide-react';
 
 // --- THÊM FIREBASE IMPORTS ---
@@ -40,8 +38,6 @@ import {
   getFirestore,
   collection,
   getDocs,
-  doc,
-  setDoc,
   addDoc,
   serverTimestamp,
   query,
@@ -50,15 +46,12 @@ import {
 import {
   getAuth,
   signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signOut,
 } from 'firebase/auth';
 
 // --- FIREBASE CONFIG ---
-// Thay thế bằng config bạn lấy được từ Firebase Console
 const firebaseConfig = {
   apiKey: 'AIzaSyDkRlVoIDNDsRVSVLke2Bzg41X2XHlgynM',
   authDomain: 'ai-geometry-coach.firebaseapp.com',
@@ -71,38 +64,39 @@ const firebaseConfig = {
 // Khởi tạo Firebase
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
-
-// THÊM: Khởi tạo Auth và Provider
 const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 
 export default function GeometryAICoach() {
-  // --- THÊM STATE QUẢN LÝ USER ---
+  // --- STATE QUẢN LÝ USER ---
   const [user, setUser] = useState(null);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
 
+  // --- STATE ỨNG DỤNG ---
   const [currentView, setCurrentView] = useState('dashboard');
-  const [selectedDay, setSelectedDay] = useState(1); // State lưu trữ dữ liệu từ Firebase
+  const [selectedDay, setSelectedDay] = useState(1);
   const [questionBank, setQuestionBank] = useState([]);
   const [userProgress, setUserProgress] = useState([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
+  
+  // --- STATE BÀI TEST ---
   const [isGeneratingTest, setIsGeneratingTest] = useState(true);
   const [currentQIndex, setCurrentQIndex] = useState(0);
   const [answers, setAnswers] = useState({});
   const [currentTestQuestions, setCurrentTestQuestions] = useState([]);
-  const [testStartTime, setTestStartTime] = useState(null); // Lưu lúc bắt đầu
-  const [timeSpent, setTimeSpent] = useState(0); // Tổng số giây đã làm
+  const [testStartTime, setTestStartTime] = useState(null);
+  const [timeSpent, setTimeSpent] = useState(0);
 
-  // --- THÊM EFFECT KIỂM TRA ĐĂNG NHẬP ---
+  // --- EFFECT KIỂM TRA ĐĂNG NHẬP ---
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setIsAuthChecking(false);
     });
-    return () => unsubscribe(); // Cleanup listener khi component unmount
+    return () => unsubscribe();
   }, []);
 
-  // --- THÊM HÀM ĐĂNG NHẬP / ĐĂNG XUẤT ---
+  // --- HÀM ĐĂNG NHẬP / ĐĂNG XUẤT ---
   const handleLogin = async () => {
     try {
       await signInWithPopup(auth, googleProvider);
@@ -115,16 +109,45 @@ export default function GeometryAICoach() {
   const handleLogout = async () => {
     try {
       await signOut(auth);
-      // Xóa data hiện tại trên màn hình khi đăng xuất để bảo mật
       setUserProgress([]);
     } catch (error) {
       console.error('Lỗi đăng xuất:', error);
     }
   };
 
+  // --- LẤY DỮ LIỆU TỪ FIREBASE KHI KHỞI ĐỘNG ---
+  useEffect(() => {
+    if (!user) return;
+
+    const fetchFirebaseData = async () => {
+      setIsLoadingData(true);
+      try {
+        const qSnapshot = await getDocs(collection(db, 'questions'));
+        const qData = qSnapshot.docs.map((doc) => ({
+          id: doc.id,
+          ...doc.data(),
+        }));
+        setQuestionBank(qData);
+
+        const progressQuery = query(
+          collection(db, 'progress'),
+          where('userId', '==', user.uid)
+        );
+        const pSnapshot = await getDocs(progressQuery);
+        setUserProgress(pSnapshot.docs.map((doc) => doc.data()));
+      } catch (error) {
+        console.error('Lỗi tải dữ liệu:', error);
+      }
+      setIsLoadingData(false);
+    };
+
+    fetchFirebaseData();
+  }, [user]);
+
+  // --- TÍNH TOÁN RADAR DATA ---
   const radarData = useMemo(() => {
     const stats = {
-      Góc: { total: 0, correct: 0 },
+      'Góc': { total: 0, correct: 0 },
       'Tam giác': { total: 0, correct: 0 },
       'Đ.Thẳng //': { total: 0, correct: 0 },
       'Q/hệ Cạnh-Góc': { total: 0, correct: 0 },
@@ -135,7 +158,6 @@ export default function GeometryAICoach() {
       if (!progress.questionsAsked) return;
 
       progress.questionsAsked.forEach((q) => {
-        // Dùng .toLowerCase() để bắt từ khóa chuẩn xác dù bạn viết hoa/thường trên DB
         const topicName = (q.topic || '').toLowerCase();
         let subject = 'Chứng minh';
         if (topicName.includes('góc')) subject = 'Góc';
@@ -154,17 +176,15 @@ export default function GeometryAICoach() {
 
     return Object.keys(stats).map((key) => {
       const st = stats[key];
-      const score =
-        st.total === 0 ? 10 : Math.round((st.correct / st.total) * 100);
+      const score = st.total === 0 ? 10 : Math.round((st.correct / st.total) * 100);
       return { subject: key, A: score, fullMark: 100 };
     });
   }, [userProgress]);
 
-  // --- TÍNH TOÁN NĂNG LỰC & HUY HIỆU DỰA TRÊN DỮ LIỆU THẬT ---
+  // --- TÍNH TOÁN NĂNG LỰC & HUY HIỆU ---
   const { currentLevel, levelColor, maxCompletedDay } = useMemo(() => {
     let maxDay = 0;
     let levelText = 'Chưa đánh giá';
-    // Mặc định màu xám khi chưa có dữ liệu
     let colorTheme = {
       bg: 'bg-slate-50',
       border: 'border-slate-200',
@@ -174,79 +194,72 @@ export default function GeometryAICoach() {
     };
 
     if (userProgress.length > 0) {
-      // Tìm ngày lớn nhất đã hoàn thành
       maxDay = Math.max(...userProgress.map((p) => p.dayNumber));
+      const avgScore = userProgress.reduce((sum, p) => sum + p.score, 0) / userProgress.length;
 
-      // Tính điểm trung bình của tất cả các ngày đã làm
-      const avgScore =
-        userProgress.reduce((sum, p) => sum + p.score, 0) / userProgress.length;
-
-      // Phân loại năng lực và gán màu tương ứng
       if (avgScore >= 85) {
         levelText = 'Advanced (Xuất sắc)';
-        colorTheme = {
-          bg: 'bg-purple-50',
-          border: 'border-purple-100',
-          icon: 'text-purple-500',
-          text: 'text-purple-600',
-          value: 'text-purple-800',
-        };
+        colorTheme = { bg: 'bg-purple-50', border: 'border-purple-200', icon: 'text-purple-600', text: 'text-purple-700', value: 'text-purple-900' };
       } else if (avgScore >= 70) {
         levelText = 'Proficient (Thành thạo)';
-        colorTheme = {
-          bg: 'bg-emerald-50',
-          border: 'border-emerald-100',
-          icon: 'text-emerald-500',
-          text: 'text-emerald-600',
-          value: 'text-emerald-800',
-        };
+        colorTheme = { bg: 'bg-emerald-50', border: 'border-emerald-200', icon: 'text-emerald-500', text: 'text-emerald-700', value: 'text-emerald-900' };
       } else if (avgScore >= 50) {
         levelText = 'Intermediate (Phát triển)';
-        colorTheme = {
-          bg: 'bg-orange-50',
-          border: 'border-orange-100',
-          icon: 'text-orange-500',
-          text: 'text-orange-600',
-          value: 'text-orange-800',
-        };
+        colorTheme = { bg: 'bg-orange-50', border: 'border-orange-200', icon: 'text-orange-500', text: 'text-orange-700', value: 'text-orange-900' };
       } else {
         levelText = 'Novice (Cần nỗ lực)';
-        colorTheme = {
-          bg: 'bg-red-50',
-          border: 'border-red-100',
-          icon: 'text-red-500',
-          text: 'text-red-600',
-          value: 'text-red-800',
-        };
+        colorTheme = { bg: 'bg-red-50', border: 'border-red-200', icon: 'text-red-500', text: 'text-red-700', value: 'text-red-900' };
       }
     }
 
-    return {
-      currentLevel: levelText,
-      levelColor: colorTheme,
-      maxCompletedDay: maxDay,
-    };
+    return { currentLevel: levelText, levelColor: colorTheme, maxCompletedDay: maxDay };
   }, [userProgress]);
 
-  const startTest = () => {
-    if (questionBank.length === 0) {
-      alert('Dữ liệu chưa tải xong, vui lòng đợi...');
-      return;
+  // --- THUẬT TOÁN: LẤY CÂU HỎI ---
+  const getQuestionsForDay = (day) => {
+    if (questionBank.length === 0) return [];
+
+    let selectedIds = new Set();
+    let result = [];
+
+    const lastDay = day - 1;
+    const progressOfLastDay = userProgress.find((p) => p.dayNumber === lastDay);
+
+    if (progressOfLastDay?.wrongIds && Array.isArray(progressOfLastDay.wrongIds)) {
+      progressOfLastDay.wrongIds.forEach((id) => {
+        const q = questionBank.find((item) => item.id === id);
+        if (q) {
+          result.push(q);
+          selectedIds.add(id);
+        }
+      });
     }
 
-    setIsGeneratingTest(true);
-    setCurrentQIndex(0);
-    setAnswers({});
+    let remainingQuestions = questionBank.filter((q) => !selectedIds.has(q.id));
 
-    const questions = getQuestionsForDay(selectedDay);
-    setCurrentTestQuestions(questions);
-    setCurrentView('test'); // Chuyển view
-    setTestStartTime(Date.now());
+    remainingQuestions.sort((a, b) => {
+      if (a.phase !== b.phase) return a.phase === 'HK1' ? -1 : 1;
+      const idA = isNaN(Number(a.id)) ? a.id : Number(a.id);
+      const idB = isNaN(Number(b.id)) ? b.id : Number(b.id);
+      if (idA < idB) return -1;
+      if (idA > idB) return 1;
+      return 0;
+    });
 
-    setTimeout(() => setIsGeneratingTest(false), 2000);
+    const numNewQuestionsNeeded = 10 - result.length;
+
+    if (numNewQuestionsNeeded > 0) {
+      const progressRatio = Math.max(0, Math.min(1, (day - 1) / 29));
+      const maxStartIndex = Math.max(0, remainingQuestions.length - numNewQuestionsNeeded);
+      const startIndex = Math.floor(progressRatio * maxStartIndex);
+      const newQuestions = remainingQuestions.slice(startIndex, startIndex + numNewQuestionsNeeded);
+      result = [...result, ...newQuestions];
+    }
+
+    return result;
   };
 
-  // Đổi tên cho đúng ý nghĩa
+  // --- ACTIONS BÀI TEST ---
   const handleRefreshData = async () => {
     setIsLoadingData(true);
     try {
@@ -263,122 +276,51 @@ export default function GeometryAICoach() {
     } finally {
       setIsLoadingData(false);
     }
-  }; // --- 1. LẤY DỮ LIỆU TỪ FIREBASE KHI KHỞI ĐỘNG ---
+  };
 
-  useEffect(() => {
-    // Nếu chưa đăng nhập thì không tải dữ liệu cá nhân
-    if (!user) return;
-
-    const fetchFirebaseData = async () => {
-      setIsLoadingData(true);
-      try {
-        // 1. Tải ngân hàng câu hỏi (Dùng chung cho mọi user)
-        const qSnapshot = await getDocs(collection(db, 'questions'));
-        const qData = qSnapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        }));
-        setQuestionBank(qData);
-
-        // 2. Chỉ tải lịch sử làm bài CỦA RIÊNG USER NÀY
-        const progressQuery = query(
-          collection(db, 'progress'),
-          where('userId', '==', user.uid)
-        );
-        const pSnapshot = await getDocs(progressQuery);
-        setUserProgress(pSnapshot.docs.map((doc) => doc.data()));
-      } catch (error) {
-        console.error('Lỗi tải dữ liệu:', error);
-      }
-      setIsLoadingData(false);
-    };
-
-    fetchFirebaseData();
-  }, [user]); // Bổ sung [user] để React chạy lại hàm này ngay khi đăng nhập thành công
-
-  const getQuestionsForDay = (day) => {
-    if (questionBank.length === 0) return [];
-
-    let selectedIds = new Set();
-    let result = [];
-
-    // 1. Lấy câu sai của ngày hôm trước (nếu có) để ôn tập
-    const lastDay = day - 1;
-    const progressOfLastDay = userProgress.find((p) => p.dayNumber === lastDay);
-
-    if (
-      progressOfLastDay?.wrongIds &&
-      Array.isArray(progressOfLastDay.wrongIds)
-    ) {
-      progressOfLastDay.wrongIds.forEach((id) => {
-        const q = questionBank.find((item) => item.id === id);
-        if (q) {
-          result.push(q);
-          selectedIds.add(id);
-        }
-      });
+  const startTest = () => {
+    if (questionBank.length === 0) {
+      alert('Dữ liệu chưa tải xong, vui lòng đợi...');
+      return;
     }
+    setIsGeneratingTest(true);
+    setCurrentQIndex(0);
+    setAnswers({});
 
-    // 2. Lọc bỏ các câu đã được đưa vào diện "ôn tập" ở trên
-    let remainingQuestions = questionBank.filter((q) => !selectedIds.has(q.id));
+    const questions = getQuestionsForDay(selectedDay);
+    setCurrentTestQuestions(questions);
+    setCurrentView('test');
+    setTestStartTime(Date.now());
 
-    // 3. Sắp xếp kho câu hỏi: HK1 lên trước HK2, sau đó sắp xếp theo ID từ bé đến lớn
-    remainingQuestions.sort((a, b) => {
-      // Ưu tiên 1: Sắp xếp theo Phase
-      if (a.phase !== b.phase) {
-        return a.phase === 'HK1' ? -1 : 1;
-      }
+    setTimeout(() => setIsGeneratingTest(false), 2000);
+  };
 
-      // Ưu tiên 2: Sắp xếp theo ID
-      // Ép kiểu về số để so sánh đúng (VD: 2 nhỏ hơn 10). Nếu ID là chữ (tự động của Firebase), nó sẽ so sánh theo bảng chữ cái
-      const idA = isNaN(Number(a.id)) ? a.id : Number(a.id);
-      const idB = isNaN(Number(b.id)) ? b.id : Number(b.id);
-
-      if (idA < idB) return -1;
-      if (idA > idB) return 1;
-      return 0;
-    });
-
-    // 4. Thuật toán Cửa sổ trượt (Sliding Window) dựa theo ngày
-    const numNewQuestionsNeeded = 10 - result.length;
-
-    if (numNewQuestionsNeeded > 0) {
-      // Tính tỷ lệ ngày: Ngày 1 = 0%, Ngày 30 = 100%
-      const progressRatio = Math.max(0, Math.min(1, (day - 1) / 29));
-
-      // Tìm vị trí bắt đầu cắt câu hỏi trong mảng (đảm bảo không vượt quá độ dài mảng)
-      const maxStartIndex = Math.max(
-        0,
-        remainingQuestions.length - numNewQuestionsNeeded
-      );
-      const startIndex = Math.floor(progressRatio * maxStartIndex);
-
-      const newQuestions = remainingQuestions.slice(
-        startIndex,
-        startIndex + numNewQuestionsNeeded
-      );
-      result = [...result, ...newQuestions];
+  const handleNextQuestion = () => {
+    if (currentQIndex < currentTestQuestions.length - 1) {
+      setCurrentQIndex((prev) => prev + 1);
+    } else {
+      setTimeSpent(Math.floor((Date.now() - testStartTime) / 1000));
+      setCurrentView('analysis');
     }
+  };
 
-    return result;
-  }; // --- LƯU KẾT QUẢ VÀ CÁC CÂU SAI LÊN FIREBASE ---
+  const handleSelectOption = (qId, optionIndex) => {
+    setAnswers((prev) => ({ ...prev, [qId]: optionIndex }));
+  };
 
   const handleFinishTest = async (correctCount, totalQ) => {
     const score = Math.round((correctCount / totalQ) * 100);
-
-    // Tìm các câu sai
     const wrongQuestionIds = currentTestQuestions
       .filter((q) => answers[q.id] !== q.correct)
       .map((q) => q.id);
 
-    // Lưu lại thông tin chuyên đề của 10 câu vừa thi để vẽ Radar Chart
     const questionsAskedInfo = currentTestQuestions.map((q) => ({
       id: q.id,
       topic: q.topic || 'Khác',
     }));
 
     const newProgressRecord = {
-      userId: user.uid, // <-- THÊM DÒNG NÀY ĐỂ ĐÁNH DẤU CHỦ SỞ HỮU
+      userId: user.uid,
       day: `N${selectedDay}`,
       dayNumber: selectedDay,
       score: score,
@@ -388,13 +330,10 @@ export default function GeometryAICoach() {
     };
 
     try {
-      // Cập nhật State trực tiếp giúp màn hình biểu đồ load ngay lập tức
       setUserProgress((prev) => [
         ...prev.filter((p) => p.dayNumber !== selectedDay),
         newProgressRecord,
       ]);
-
-      // Đẩy dữ liệu lên Firebase
       await addDoc(collection(db, 'progress'), {
         ...newProgressRecord,
         timestamp: serverTimestamp(),
@@ -403,649 +342,344 @@ export default function GeometryAICoach() {
       console.error('Lỗi khi lưu kết quả:', error);
     }
 
-    // Nếu hoàn thành, tự động nhảy sang ngày hôm sau trên giao diện
     if (selectedDay < 30) {
       setSelectedDay((prev) => prev + 1);
     }
     setCurrentView('dashboard');
   };
 
-  const handleNextQuestion = () => {
-    if (currentQIndex < currentTestQuestions.length - 1) {
-      setCurrentQIndex((prev) => prev + 1);
-    } else {
-      // <--- THÊM DÒNG NÀY ĐỂ TÍNH TỔNG THỜI GIAN (Đổi từ ms sang giây)
-      setTimeSpent(Math.floor((Date.now() - testStartTime) / 1000));
-      setCurrentView('analysis');
-    }
-  };
-
-  const handleSelectOption = (qId, optionIndex) => {
-    setAnswers((prev) => ({ ...prev, [qId]: optionIndex }));
-  }; // --- VIEWS ---
+  // ==========================================
+  // UI RENDERERS
+  // ==========================================
 
   const renderDashboard = () => (
-    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-            {/* Header & Status */}     {' '}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-               {' '}
-        <div>
-                   {' '}
-          <div className="flex justify-between items-center w-full mb-4 md:mb-0">
-            <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
-              <Brain className="text-indigo-600" /> AI Geometry Coach
-            </h1>
-
-            {/* Thêm phần hiển thị Avatar và Đăng xuất */}
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
-                <img
-                  src={user.photoURL}
-                  alt="Avatar"
-                  className="w-8 h-8 rounded-full border border-slate-200"
-                />
-                <span className="text-sm font-medium text-slate-700 hidden md:block">
-                  {user.displayName}
-                </span>
+    <div className="max-w-7xl mx-auto space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 pb-12">
+      {/* Header & Status */}
+      <header className="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-100 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6">
+        <div className="flex flex-col gap-4 w-full xl:w-auto">
+          <div className="flex justify-between items-center w-full">
+            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-800 flex items-center gap-3">
+              <div className="p-2.5 bg-indigo-50 rounded-xl">
+                <Brain className="text-indigo-600 w-7 h-7" />
               </div>
-              <button
-                onClick={handleLogout}
-                className="text-xs font-semibold text-slate-500 hover:text-red-500 bg-slate-100 px-3 py-1.5 rounded-lg transition-colors"
-              >
-                Đăng xuất
+              AI Geometry Coach
+            </h1>
+            
+            {/* User Profile (Mobile right, Desktop hidden usually but kept for flow) */}
+            <div className="flex items-center gap-3 xl:hidden">
+              <img src={user.photoURL} alt="Avatar" className="w-10 h-10 rounded-full border-2 border-indigo-100" />
+              <button onClick={handleLogout} className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-full transition-colors">
+                <LogOut className="w-5 h-5" />
               </button>
             </div>
           </div>
-                   {' '}
-          <div className="flex items-center gap-2 mt-2">
-                       {' '}
-            <span className="text-slate-500 text-sm">Hành trình:</span>         
-             {' '}
+          
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-slate-500 font-medium">Hành trình:</span>
             <div className="relative">
-                           {' '}
               <select
                 value={selectedDay}
                 onChange={(e) => setSelectedDay(Number(e.target.value))}
-                className="appearance-none bg-indigo-50 border border-indigo-200 text-indigo-700 rounded-lg pl-3 pr-8 py-1 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                className="appearance-none bg-slate-50 border border-slate-200 text-indigo-700 rounded-xl pl-4 pr-10 py-2 font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer shadow-sm hover:bg-slate-100 transition-colors"
               >
-                               {' '}
                 {[...Array(30)].map((_, i) => (
-                  <option key={i + 1} value={i + 1}>
-                    Ngày {i + 1} / 30
-                  </option>
+                  <option key={i + 1} value={i + 1}>Ngày {i + 1} / 30</option>
                 ))}
-                             {' '}
               </select>
-                           {' '}
-              <ChevronDown className="w-4 h-4 text-indigo-600 absolute right-2 top-1/2 transform -translate-y-1/2 pointer-events-none" />
-                         {' '}
+              <ChevronDown className="w-5 h-5 text-indigo-500 absolute right-3 top-1/2 transform -translate-y-1/2 pointer-events-none" />
             </div>
-                       {' '}
-            <span className="text-xs font-medium text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md">
-                           {' '}
-              {selectedDay <= 5
-                ? 'Làm quen'
-                : selectedDay <= 15
-                ? 'Vận dụng'
-                : selectedDay <= 25
-                ? 'Tổng hợp'
-                : 'Thi thử HSG'}
-                         {' '}
+            <span className="text-sm font-semibold text-slate-500 bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200">
+              {selectedDay <= 5 ? 'Giai đoạn: Làm quen' : selectedDay <= 15 ? 'Giai đoạn: Vận dụng' : selectedDay <= 25 ? 'Giai đoạn: Tổng hợp' : 'Thi thử HSG'}
             </span>
-                     {' '}
           </div>
-                 {' '}
         </div>
-               {' '}
-        <div className="flex gap-3">
-                   {' '}
-          <div
-            className={`${levelColor.bg} px-4 py-2 rounded-xl border ${levelColor.border} flex items-center gap-2 transition-colors`}
-          >
-            <Target className={`${levelColor.icon} w-5 h-5`} />
+
+        <div className="flex flex-col sm:flex-row w-full xl:w-auto gap-4 items-stretch sm:items-center">
+          <div className={`${levelColor.bg} px-5 py-3 rounded-2xl border ${levelColor.border} flex items-center gap-3 w-full sm:w-auto`}>
+            <Target className={`${levelColor.icon} w-6 h-6`} />
             <div>
-              <p
-                className={`text-xs ${levelColor.text} font-semibold uppercase tracking-wider`}
-              >
-                Năng lực hiện tại
-              </p>
-              <p className={`text-sm font-bold ${levelColor.value}`}>
-                {currentLevel}
-              </p>
+              <p className={`text-[0.7rem] ${levelColor.text} font-bold uppercase tracking-wider`}>Năng lực hiện tại</p>
+              <p className={`text-base font-extrabold ${levelColor.value}`}>{currentLevel}</p>
             </div>
           </div>
-                   {' '}
+          
           <button
             onClick={startTest}
             disabled={isLoadingData || questionBank.length === 0}
-            className={`px-6 py-2 rounded-xl font-semibold flex items-center gap-2 transition-all 
-              ${
-                isLoadingData
-                  ? 'bg-slate-400 cursor-not-allowed'
-                  : 'bg-indigo-600 hover:bg-indigo-700'
-              } text-white shadow-md`}
+            className={`px-8 py-4 rounded-2xl font-bold flex-1 sm:flex-none justify-center items-center gap-2 transition-all ${
+              isLoadingData
+                ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
+                : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg hover:shadow-indigo-200 hover:-translate-y-0.5'
+            }`}
           >
-            {isLoadingData
-              ? 'Đang tải dữ liệu...'
-              : `Bắt đầu Ngày ${selectedDay}`}
+            {isLoadingData ? 'Đang tải dữ liệu...' : `Bắt đầu Ngày ${selectedDay}`}
           </button>
-                 {' '}
+
+          {/* Desktop User profile */}
+          <div className="hidden xl:flex items-center gap-3 ml-4 pl-4 border-l border-slate-200">
+             <div className="flex items-center gap-3">
+               <img src={user.photoURL} alt="Avatar" className="w-10 h-10 rounded-full border-2 border-indigo-100 shadow-sm" />
+               <div className="flex flex-col">
+                 <span className="text-sm font-bold text-slate-700">{user.displayName}</span>
+                 <button onClick={handleLogout} className="text-xs font-semibold text-slate-400 hover:text-red-500 text-left transition-colors">Đăng xuất</button>
+               </div>
+             </div>
+          </div>
         </div>
-             {' '}
-      </div>
-           {' '}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {/* Left Column: Progress & Badges */}       {' '}
-        <div className="md:col-span-2 space-y-6">
-                    {/* Progress Chart */}         {' '}
-          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                       {' '}
-            <div className="flex justify-between items-center mb-6">
-                           {' '}
-              <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                                <TrendingUp className="text-blue-500" /> Biểu đồ
-                tiến bộ              {' '}
+      </header>
+
+      {/* Main Grid Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        
+        {/* Cột trái (Biểu đồ tiến độ + Huy hiệu) */}
+        <div className="lg:col-span-2 space-y-8">
+          
+          {/* Progress Chart */}
+          <div className="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-100 hover:shadow-md transition-shadow">
+            <div className="flex justify-between items-center mb-8">
+              <h2 className="text-xl font-extrabold text-slate-800 flex items-center gap-3">
+                <div className="p-2 bg-blue-50 rounded-lg"><TrendingUp className="text-blue-600 w-6 h-6" /></div> 
+                Biểu đồ tiến bộ
               </h2>
-                           {' '}
               {userProgress.length > 0 && (
-                <span className="text-sm font-medium text-emerald-500 bg-emerald-50 px-3 py-1 rounded-full">
-                                    Dữ liệu thực tế                {' '}
+                <span className="text-xs font-bold text-emerald-600 bg-emerald-50 border border-emerald-100 px-3 py-1.5 rounded-lg">
+                  Dữ liệu thực tế
                 </span>
               )}
-                         {' '}
             </div>
-                       {' '}
-            <div className="h-64">
-                           {' '}
+            
+            <div className="h-[300px] w-full">
               {userProgress.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%">
-                                   {' '}
-                  <LineChart
-                    data={[...userProgress].sort(
-                      (a, b) => a.dayNumber - b.dayNumber
-                    )}
-                  >
-                                       {' '}
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      vertical={false}
-                      stroke="#f1f5f9"
+                  <LineChart data={[...userProgress].sort((a, b) => a.dayNumber - b.dayNumber)} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                    <XAxis dataKey="day" axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 12, fontWeight: 500 }} dy={10} />
+                    <YAxis axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 12, fontWeight: 500 }} domain={[0, 100]} />
+                    <Tooltip 
+                      contentStyle={{ borderRadius: '16px', border: 'none', boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.1)', fontWeight: 'bold', color: '#1e293b' }} 
+                      itemStyle={{ color: '#4f46e5' }}
                     />
-                                       {' '}
-                    <XAxis
-                      dataKey="day"
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{ fill: '#64748b' }}
-                    />
-                                       {' '}
-                    <YAxis
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{ fill: '#64748b' }}
-                      domain={[0, 100]}
-                    />
-                                       {' '}
-                    <Tooltip
-                      contentStyle={{
-                        borderRadius: '12px',
-                        border: 'none',
-                        boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)',
-                      }}
-                    />
-                                       {' '}
-                    <Line
-                      type="monotone"
-                      dataKey="score"
-                      stroke="#4f46e5"
-                      strokeWidth={4}
-                      dot={{
-                        r: 6,
-                        fill: '#4f46e5',
-                        strokeWidth: 2,
-                        stroke: '#fff',
-                      }}
-                      activeDot={{ r: 8 }}
-                    />
-                                     {' '}
+                    <Line type="monotone" dataKey="score" name="Điểm số" stroke="#4f46e5" strokeWidth={4} dot={{ r: 5, fill: '#4f46e5', strokeWidth: 3, stroke: '#fff' }} activeDot={{ r: 8, fill: '#4f46e5', stroke: '#c7d2fe', strokeWidth: 4 }} />
                   </LineChart>
-                                 {' '}
                 </ResponsiveContainer>
               ) : (
-                <div className="flex flex-col items-center justify-center h-full text-slate-400 gap-2">
-                                   {' '}
-                  <TrendingUp className="w-8 h-8 text-slate-300" />             
-                      <p>Chưa có dữ liệu. Hãy hoàn thành bài tập đầu tiên!</p> 
-                               {' '}
+                <div className="flex flex-col items-center justify-center h-full text-slate-400 gap-4 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                  <TrendingUp className="w-12 h-12 text-slate-300" />
+                  <p className="font-medium text-slate-500">Chưa có dữ liệu. Hãy hoàn thành bài tập đầu tiên!</p>
                 </div>
               )}
-                         {' '}
             </div>
-                     {' '}
           </div>
-                    {/* Gamification */}         {' '}
-          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-            <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2 mb-4">
-              <Trophy className="text-amber-500" /> Bộ sưu tập Huy hiệu
+
+          {/* Gamification */}
+          <div className="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-100 hover:shadow-md transition-shadow">
+            <h2 className="text-xl font-extrabold text-slate-800 flex items-center gap-3 mb-6">
+              <div className="p-2 bg-amber-50 rounded-lg"><Trophy className="text-amber-500 w-6 h-6" /></div>
+              Bộ sưu tập Huy hiệu
             </h2>
-            <div className="grid grid-cols-4 gap-4">
-              {/* Huy hiệu Đồng */}
-              <div
-                className={`flex flex-col items-center justify-center p-4 rounded-xl transition-all ${
-                  maxCompletedDay >= 5
-                    ? 'bg-amber-50 border-amber-100 opacity-100'
-                    : 'bg-slate-50 border-slate-100 opacity-40 grayscale'
-                }`}
-              >
-                <div className="w-12 h-12 bg-amber-500 rounded-full flex items-center justify-center shadow-lg text-white font-bold text-xl mb-2">
-                  🥉
-                </div>
-                <span className="text-xs font-bold text-slate-700 text-center">
-                  Bronze
-                  <br />
-                  (5 Ngày)
-                </span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 md:gap-6">
+              <div className={`flex flex-col items-center justify-center p-6 rounded-2xl border-2 transition-all duration-300 ${maxCompletedDay >= 5 ? 'bg-amber-50 border-amber-200 shadow-sm' : 'bg-slate-50 border-slate-100 opacity-50 grayscale'}`}>
+                <div className="w-14 h-14 bg-gradient-to-br from-amber-400 to-amber-600 rounded-full flex items-center justify-center shadow-lg text-white font-bold text-2xl mb-3">🥉</div>
+                <span className="text-sm font-bold text-slate-700 text-center leading-tight">Bronze<br/><span className="text-xs text-slate-500 font-medium">(5 Ngày)</span></span>
               </div>
-              {/* Huy hiệu Bạc */}
-              <div
-                className={`flex flex-col items-center justify-center p-4 rounded-xl transition-all ${
-                  maxCompletedDay >= 10
-                    ? 'bg-slate-100 border-slate-200 opacity-100'
-                    : 'bg-slate-50 border-slate-100 opacity-40 grayscale'
-                }`}
-              >
-                <div className="w-12 h-12 bg-slate-400 rounded-full flex items-center justify-center shadow-lg text-white font-bold text-xl mb-2">
-                  🥈
-                </div>
-                <span className="text-xs font-bold text-slate-700 text-center">
-                  Silver
-                  <br />
-                  (10 Ngày)
-                </span>
+              <div className={`flex flex-col items-center justify-center p-6 rounded-2xl border-2 transition-all duration-300 ${maxCompletedDay >= 10 ? 'bg-slate-100 border-slate-300 shadow-sm' : 'bg-slate-50 border-slate-100 opacity-50 grayscale'}`}>
+                <div className="w-14 h-14 bg-gradient-to-br from-slate-300 to-slate-500 rounded-full flex items-center justify-center shadow-lg text-white font-bold text-2xl mb-3">🥈</div>
+                <span className="text-sm font-bold text-slate-700 text-center leading-tight">Silver<br/><span className="text-xs text-slate-500 font-medium">(10 Ngày)</span></span>
               </div>
-              {/* Huy hiệu Vàng */}
-              <div
-                className={`flex flex-col items-center justify-center p-4 rounded-xl transition-all ${
-                  maxCompletedDay >= 20
-                    ? 'bg-yellow-50 border-yellow-200 opacity-100'
-                    : 'bg-slate-50 border-slate-100 opacity-40 grayscale'
-                }`}
-              >
-                <div className="w-12 h-12 bg-yellow-400 rounded-full flex items-center justify-center shadow-lg text-white font-bold text-xl mb-2">
-                  🥇
-                </div>
-                <span className="text-xs font-bold text-slate-700 text-center">
-                  Gold
-                  <br />
-                  (20 Ngày)
-                </span>
+              <div className={`flex flex-col items-center justify-center p-6 rounded-2xl border-2 transition-all duration-300 ${maxCompletedDay >= 20 ? 'bg-yellow-50 border-yellow-300 shadow-sm' : 'bg-slate-50 border-slate-100 opacity-50 grayscale'}`}>
+                <div className="w-14 h-14 bg-gradient-to-br from-yellow-300 to-yellow-500 rounded-full flex items-center justify-center shadow-lg text-white font-bold text-2xl mb-3">🥇</div>
+                <span className="text-sm font-bold text-slate-700 text-center leading-tight">Gold<br/><span className="text-xs text-slate-500 font-medium">(20 Ngày)</span></span>
               </div>
-              {/* Huy hiệu Kim Cương */}
-              <div
-                className={`flex flex-col items-center justify-center p-4 rounded-xl transition-all ${
-                  maxCompletedDay >= 30
-                    ? 'bg-cyan-50 border-cyan-200 opacity-100'
-                    : 'bg-slate-50 border-slate-100 opacity-40 grayscale'
-                }`}
-              >
-                <div className="w-12 h-12 bg-cyan-400 rounded-full flex items-center justify-center shadow-lg text-white font-bold text-xl mb-2">
-                  💎
-                </div>
-                <span className="text-xs font-bold text-slate-700 text-center">
-                  Diamond
-                  <br />
-                  (30 Ngày)
-                </span>
+              <div className={`flex flex-col items-center justify-center p-6 rounded-2xl border-2 transition-all duration-300 ${maxCompletedDay >= 30 ? 'bg-cyan-50 border-cyan-200 shadow-sm' : 'bg-slate-50 border-slate-100 opacity-50 grayscale'}`}>
+                <div className="w-14 h-14 bg-gradient-to-br from-cyan-300 to-blue-500 rounded-full flex items-center justify-center shadow-lg text-white font-bold text-2xl mb-3">💎</div>
+                <span className="text-sm font-bold text-slate-700 text-center leading-tight">Diamond<br/><span className="text-xs text-slate-500 font-medium">(30 Ngày)</span></span>
               </div>
             </div>
           </div>
-                 {' '}
         </div>
-                {/* Right Column: Knowledge Map & Adaptive info */}       {' '}
-        <div className="space-y-6">
-                   {' '}
-          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 h-full">
-                         
-            <div className="flex justify-between items-start mb-2">
-                             {' '}
-              <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                                  <BookOpen className="text-purple-500" /> Bản
-                đồ Kiến thức                {' '}
-              </h2>
-                           
-            </div>
-                         
-            <p className="text-xs text-slate-500 mb-4">
-              AI đánh giá mức độ thành thạo các chuyên đề
-            </p>
-                                       
-            <div className="h-48 mb-6">
-                             {' '}
+
+        {/* Cột phải (Bản đồ kiến thức) */}
+        <div className="space-y-8 h-full">
+          <div className="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-100 h-full flex flex-col hover:shadow-md transition-shadow">
+            <h2 className="text-xl font-extrabold text-slate-800 flex items-center gap-3 mb-2">
+              <div className="p-2 bg-purple-50 rounded-lg"><BookOpen className="text-purple-600 w-6 h-6" /></div>
+              Bản đồ Kiến thức
+            </h2>
+            <p className="text-sm text-slate-500 mb-8 font-medium">AI đánh giá mức độ thành thạo chuyên đề</p>
+            
+            <div className="min-h-[250px] w-full flex-grow mb-8">
               <ResponsiveContainer width="100%" height="100%">
-                                 {' '}
-                <RadarChart
-                  cx="50%"
-                  cy="50%"
-                  outerRadius="70%"
-                  data={radarData}
-                >
-                  <PolarGrid stroke="#e2e8f0" />
-                  <PolarAngleAxis
-                    dataKey="subject"
-                    tick={{ fill: '#64748b', fontSize: 11 }}
-                  />
-                  <Radar
-                    name="Năng lực"
-                    dataKey="A"
-                    stroke="#a855f7"
-                    fill="#a855f7"
-                    fillOpacity={0.4}
-                  />
+                <RadarChart cx="50%" cy="50%" outerRadius="70%" data={radarData}>
+                  <PolarGrid stroke="#e2e8f0" strokeDasharray="3 3" />
+                  <PolarAngleAxis dataKey="subject" tick={{ fill: '#475569', fontSize: 12, fontWeight: 600 }} />
+                  <Radar name="Năng lực" dataKey="A" stroke="#8b5cf6" strokeWidth={3} fill="#a855f7" fillOpacity={0.4} />
                 </RadarChart>
-                               {' '}
               </ResponsiveContainer>
-                           {' '}
             </div>
-                         
-            <div className="space-y-3">
-                             {' '}
-              <div className="flex justify-between items-center text-sm">
-                                 {' '}
-                <span className="flex items-center gap-2 text-slate-600">
-                  <CheckCircle className="w-4 h-4 text-emerald-500" /> Điểm
-                  mạnh:
-                </span>
-                                 {' '}
-                <span className="font-semibold text-slate-800">
-                  Góc, Song song
-                </span>
-                               {' '}
+
+            <div className="space-y-4 mb-8">
+              <div className="flex justify-between items-center p-3 bg-slate-50 rounded-xl border border-slate-100">
+                <span className="flex items-center gap-2 text-slate-600 font-medium"><CheckCircle className="w-5 h-5 text-emerald-500" /> Điểm mạnh:</span>
+                <span className="font-bold text-slate-800">Góc, Song song</span>
               </div>
-                             {' '}
-              <div className="flex justify-between items-center text-sm">
-                                 {' '}
-                <span className="flex items-center gap-2 text-slate-600">
-                  <AlertTriangle className="w-4 h-4 text-orange-500" /> Cần cải
-                  thiện:
-                </span>
-                                 {' '}
-                <span className="font-semibold text-slate-800">Chứng minh</span>
-                               {' '}
+              <div className="flex justify-between items-center p-3 bg-slate-50 rounded-xl border border-slate-100">
+                <span className="flex items-center gap-2 text-slate-600 font-medium"><AlertTriangle className="w-5 h-5 text-orange-500" /> Cần cải thiện:</span>
+                <span className="font-bold text-slate-800">Chứng minh</span>
               </div>
-                           
             </div>
-                         
-            <div className="mt-6 bg-purple-50 rounded-xl p-4 border border-purple-100">
-                             
-              <h3 className="text-sm font-bold text-purple-800 flex items-center gap-2 mb-1">
-                                 <Zap className="w-4 h-4 fill-current" />{' '}
-                Adaptive Engine                
+
+            <div className="mt-auto bg-gradient-to-br from-indigo-50 to-purple-50 rounded-2xl p-5 border border-indigo-100">
+              <h3 className="text-base font-extrabold text-indigo-900 flex items-center gap-2 mb-2">
+                <Zap className="w-5 h-5 text-amber-500 fill-current" /> Adaptive Engine
               </h3>
-                             
-              <p className="text-xs text-purple-600">
-                                 Dựa trên dữ liệu, bài tập{' '}
-                <strong>Ngày {selectedDay}</strong> sẽ tăng 15% tỷ trọng câu hỏi
-                về <strong>Tam giác</strong> để lấp lỗ hổng của bạn.            
-                   
+              <p className="text-sm text-indigo-700 leading-relaxed font-medium">
+                Dựa trên dữ liệu, bài tập <strong>Ngày {selectedDay}</strong> sẽ tự động tăng <strong className="text-indigo-900">15%</strong> tỷ trọng câu hỏi về <strong>Tam giác</strong> để lấp lỗ hổng của bạn.
               </p>
-                           
             </div>
-                     {' '}
           </div>
-                 {' '}
         </div>
-             {' '}
       </div>
-         {' '}
     </div>
   );
 
   const renderTest = () => {
-    // 1. Kiểm tra nếu Firebase hoàn toàn chưa có câu hỏi
     if (questionBank.length === 0) {
       return (
-        <div className="max-w-2xl mx-auto mt-10 p-8 bg-white rounded-2xl shadow text-center">
-                   {' '}
-          <AlertTriangle className="w-16 h-16 text-orange-500 mx-auto mb-4" /> 
-                 {' '}
-          <h2 className="text-2xl font-bold text-slate-800 mb-2">
-            Kho câu hỏi đang trống!
-          </h2>
-                   {' '}
-          <p className="text-slate-500 mb-6">
-            Bạn có thể tự nhập tay trên Firebase hoặc để hệ thống tự động sinh
-            dữ liệu mẫu.
-          </p>
-                              {' '}
-          <div className="flex gap-4 justify-center">
-                       {' '}
-            <button
-              onClick={() => setCurrentView('dashboard')}
-              className="bg-slate-200 text-slate-800 px-6 py-2 rounded-xl font-semibold"
-            >
-                            Quay lại            {' '}
-            </button>
-            <button
-              onClick={handleRefreshData}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2 rounded-xl font-semibold flex items-center gap-2"
-            >
-              <Zap className="w-4 h-4 fill-current" /> Tải lại câu hỏi từ Server
-            </button>
-                     {' '}
+        <div className="max-w-2xl mx-auto mt-20 p-10 bg-white rounded-3xl shadow-lg text-center border border-slate-100">
+          <div className="w-24 h-24 bg-orange-50 rounded-full flex items-center justify-center mx-auto mb-6">
+            <AlertTriangle className="w-12 h-12 text-orange-500" />
           </div>
-                 {' '}
+          <h2 className="text-3xl font-extrabold text-slate-800 mb-4">Kho câu hỏi đang trống!</h2>
+          <p className="text-slate-500 text-lg mb-8">Bạn có thể tự nhập tay trên Firebase hoặc đồng bộ dữ liệu để AI tạo đề.</p>
+          <div className="flex flex-col sm:flex-row gap-4 justify-center">
+            <button onClick={() => setCurrentView('dashboard')} className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-8 py-4 rounded-2xl font-bold transition-colors">
+              Quay lại trang chủ
+            </button>
+            <button onClick={handleRefreshData} className="bg-indigo-600 hover:bg-indigo-700 text-white px-8 py-4 rounded-2xl font-bold flex justify-center items-center gap-2 shadow-lg hover:shadow-indigo-200 transition-all">
+              <Zap className="w-5 h-5 fill-current" /> Tải ngân hàng câu hỏi
+            </button>
+          </div>
         </div>
       );
-    } // 2. Chờ xử lý load câu hỏi
+    }
 
     if (!currentTestQuestions || currentTestQuestions.length === 0) return null;
 
     const q = currentTestQuestions[currentQIndex];
-    // Trong renderTest, ngay dưới khai báo const q = currentTestQuestions[currentQIndex];
-    if (!q) {
-      return (
-        <div className="text-center p-10 text-slate-500">
-          Đang khởi tạo bài thi...
-        </div>
-      );
-    }
+    if (!q) return <div className="text-center p-20 text-xl font-bold text-slate-500">Đang khởi tạo bài thi...</div>;
+
     const isLastQuestion = currentQIndex === currentTestQuestions.length - 1;
-    const hasAnsweredCurrent = answers[q?.id] !== undefined; // Tính toán thanh tiến trình
-    const progressPercent = isGeneratingTest
-      ? 0
-      : ((currentQIndex + (hasAnsweredCurrent ? 1 : 0)) /
-          currentTestQuestions.length) *
-        100;
+    const hasAnsweredCurrent = answers[q?.id] !== undefined;
+    const progressPercent = isGeneratingTest ? 0 : ((currentQIndex + (hasAnsweredCurrent ? 1 : 0)) / currentTestQuestions.length) * 100;
 
     return (
-      <div className="max-w-3xl mx-auto space-y-6 animate-in fade-in zoom-in-95 duration-300">
-               {' '}
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
-                    {/* Test Header */}         {' '}
-          <div className="bg-indigo-600 p-6 text-white flex justify-between items-center">
-                       {' '}
+      <div className="max-w-4xl mx-auto space-y-8 animate-in fade-in zoom-in-95 duration-300 pb-12">
+        <div className="bg-white rounded-3xl shadow-xl border border-slate-100 overflow-hidden">
+          
+          {/* Test Header */}
+          <div className="bg-gradient-to-r from-indigo-600 to-indigo-800 p-6 md:p-8 text-white flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
-                           {' '}
-              <h2 className="text-xl font-bold mb-1">
-                Ngày {selectedDay}: Luyện tập Hình 7
-              </h2>
-                           {' '}
-              <div className="flex gap-4 text-indigo-100 text-sm font-medium">
-                               {' '}
-                <span className="flex items-center gap-1">
-                  <Target className="w-4 h-4" /> {currentTestQuestions.length}{' '}
-                  Câu hỏi
-                </span>
-                               {' '}
-                <span className="flex items-center gap-1">
-                  <Clock className="w-4 h-4" /> Mục tiêu: 15 phút
-                </span>
-                             {' '}
+              <h2 className="text-2xl font-extrabold mb-2">Ngày {selectedDay}: Luyện tập chuyên sâu</h2>
+              <div className="flex flex-wrap gap-4 text-indigo-100 text-sm font-semibold">
+                <span className="flex items-center gap-1.5 bg-white/10 px-3 py-1.5 rounded-lg"><Target className="w-4 h-4" /> {currentTestQuestions.length} Câu hỏi</span>
+                <span className="flex items-center gap-1.5 bg-white/10 px-3 py-1.5 rounded-lg"><Clock className="w-4 h-4" /> Mục tiêu: 15 phút</span>
               </div>
-                         {' '}
             </div>
-                       {' '}
-            <button
-              onClick={() => setCurrentView('dashboard')}
-              className="text-indigo-200 hover:text-white transition-colors"
-            >
-                            Thoát            {' '}
+            <button onClick={() => setCurrentView('dashboard')} className="text-indigo-200 hover:text-white font-bold bg-white/10 hover:bg-white/20 px-4 py-2 rounded-xl transition-colors">
+              Thoát bài thi
             </button>
-                     {' '}
           </div>
-                    {/* Progress Bar */}         {' '}
+
+          {/* Progress Bar */}
           {!isGeneratingTest && (
-            <div className="w-full bg-slate-100 h-1.5">
-                           {' '}
-              <div
-                className="bg-emerald-500 h-1.5 transition-all duration-500"
-                style={{ width: `${progressPercent}%` }}
-              ></div>
-                         {' '}
+            <div className="w-full bg-slate-100 h-2">
+              <div className="bg-emerald-500 h-full transition-all duration-500 ease-out" style={{ width: `${progressPercent}%` }}></div>
             </div>
           )}
-                    {/* Test Body */}         {' '}
+
+          {/* Test Body */}
           {isGeneratingTest ? (
-            <div className="p-8 text-center py-16">
-                           {' '}
-              <div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center mx-auto mb-6">
-                               {' '}
-                <Brain className="w-10 h-10 text-indigo-500 animate-pulse" />   
-                         {' '}
+            <div className="p-12 text-center py-24">
+              <div className="w-24 h-24 bg-indigo-50 rounded-full flex items-center justify-center mx-auto mb-8 shadow-inner">
+                <Brain className="w-12 h-12 text-indigo-600 animate-pulse" />
               </div>
-                           {' '}
-              <h3 className="text-2xl font-bold text-slate-800 mb-2">
-                AI đang tạo đề bài Ngày {selectedDay}...
-              </h3>
-                           {' '}
-              <p className="text-slate-500 mb-8 max-w-md mx-auto">
-                                Hệ thống đang nhặt các câu hỏi từ ngân hàng Hình
-                học 7 (Góc, Tam giác, Đường thẳng song song...) phù hợp với năng
-                lực của bạn.              {' '}
+              <h3 className="text-3xl font-extrabold text-slate-800 mb-4">AI đang tạo đề bài cá nhân hóa...</h3>
+              <p className="text-slate-500 text-lg mb-10 max-w-lg mx-auto leading-relaxed">
+                Hệ thống đang phân tích lỗ hổng kiến thức để chọn ra những câu hỏi phù hợp nhất cho bạn hôm nay.
               </p>
-                           {' '}
-              <div className="flex justify-center gap-2 mb-8">
-                               {' '}
-                <span
-                  className="w-3 h-3 bg-indigo-600 rounded-full animate-bounce"
-                  style={{ animationDelay: '0ms' }}
-                ></span>
-                               {' '}
-                <span
-                  className="w-3 h-3 bg-indigo-600 rounded-full animate-bounce"
-                  style={{ animationDelay: '150ms' }}
-                ></span>
-                               {' '}
-                <span
-                  className="w-3 h-3 bg-indigo-600 rounded-full animate-bounce"
-                  style={{ animationDelay: '300ms' }}
-                ></span>
-                             {' '}
+              <div className="flex justify-center gap-3">
+                <span className="w-4 h-4 bg-indigo-600 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
+                <span className="w-4 h-4 bg-indigo-600 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
+                <span className="w-4 h-4 bg-indigo-600 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
               </div>
-                         {' '}
             </div>
           ) : (
-            <div className="p-8 animate-in fade-in duration-500">
-                            {/* Question Info */}             {' '}
-              <div className="flex items-center justify-between mb-6">
-                               {' '}
+            <div className="p-6 md:p-10 animate-in fade-in duration-500">
+              
+              <div className="flex flex-wrap items-center justify-between mb-8 gap-4">
                 <div className="flex items-center gap-3">
-                                   {' '}
-                  <span className="px-3 py-1 bg-indigo-100 text-indigo-700 text-xs font-bold rounded-full uppercase tracking-wider">
-                                        {q.phase}                 {' '}
+                  <span className="px-4 py-1.5 bg-indigo-100 text-indigo-800 text-xs font-black rounded-xl uppercase tracking-wider">
+                    {q.phase}
                   </span>
-                                   {' '}
-                  <span className="text-slate-400 text-sm font-medium">
-                    Chuyên đề: {q.topic}
-                  </span>
-                                 {' '}
+                  <span className="text-slate-500 text-sm font-bold bg-slate-100 px-3 py-1.5 rounded-xl">Chuyên đề: {q.topic}</span>
                 </div>
-                               {' '}
-                <span className="text-slate-500 font-semibold">
-                  Câu {currentQIndex + 1} / {currentTestQuestions.length}
-                </span>
-                             {' '}
+                <span className="text-slate-400 font-extrabold bg-slate-50 border border-slate-100 px-4 py-1.5 rounded-xl">Câu {currentQIndex + 1} / {currentTestQuestions.length}</span>
               </div>
-                                           {/* Question Text */}             {' '}
-              <h3 className="text-xl font-bold text-slate-800 mb-8 leading-relaxed">
-                                {q.text}             {' '}
+              
+              <h3 className="text-xl md:text-2xl font-bold text-slate-800 mb-10 leading-loose">
+                {q.text}
               </h3>
-                            {/* Options */}             {' '}
-              <div className="space-y-3 mb-8">
-                               {' '}
+
+              <div className="space-y-4 mb-10">
                 {q.options.map((opt, idx) => {
                   const isSelected = answers[q.id] === idx;
                   return (
                     <button
                       key={idx}
                       onClick={() => handleSelectOption(q.id, idx)}
-                      className={`w-full text-left p-4 rounded-xl border-2 transition-all flex items-center justify-between group ${
+                      className={`w-full text-left p-5 rounded-2xl border-2 transition-all duration-200 flex items-center justify-between group outline-none ${
                         isSelected
-                          ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
-                          : 'border-slate-100 hover:border-indigo-200 hover:bg-slate-50 text-slate-700'
+                          ? 'border-indigo-600 bg-indigo-50/50 text-indigo-900 shadow-md ring-4 ring-indigo-500/10'
+                          : 'border-slate-200 hover:border-indigo-400 hover:bg-slate-50 text-slate-700'
                       }`}
                     >
-                                           {' '}
-                      <span className="flex items-center gap-4">
-                                               {' '}
-                        <span
-                          className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-sm ${
-                            isSelected
-                              ? 'bg-indigo-600 text-white'
-                              : 'bg-slate-100 text-slate-500 group-hover:bg-indigo-100 group-hover:text-indigo-600'
+                      <span className="flex items-center gap-5">
+                        <span className={`w-10 h-10 rounded-xl flex items-center justify-center font-extrabold text-base transition-colors ${
+                            isSelected ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-100 text-slate-500 group-hover:bg-indigo-100 group-hover:text-indigo-700'
                           }`}
                         >
-                                                   {' '}
-                          {String.fromCharCode(65 + idx)}                       {' '}
+                          {String.fromCharCode(65 + idx)}
                         </span>
-                                               {' '}
-                        <span className="font-medium text-[1.05rem]">
-                          {opt}
-                        </span>
-                                             {' '}
+                        <span className="font-semibold text-lg">{opt}</span>
                       </span>
-                                           {' '}
-                      {isSelected && (
-                        <Check className="text-indigo-600 w-5 h-5" />
-                      )}
-                                         {' '}
+                      {isSelected && <Check className="text-indigo-600 w-6 h-6" />}
                     </button>
                   );
                 })}
-                             {' '}
               </div>
-                            {/* Action Bar */}             {' '}
-              <div className="flex justify-end pt-6 border-t border-slate-100">
-                               {' '}
+
+              <div className="flex justify-end pt-8 border-t border-slate-100">
                 <button
                   onClick={handleNextQuestion}
                   disabled={!hasAnsweredCurrent}
-                  className={`px-8 py-3 rounded-xl font-bold flex items-center gap-2 transition-all ${
+                  className={`px-10 py-4 rounded-2xl font-extrabold flex items-center gap-3 transition-all ${
                     hasAnsweredCurrent
-                      ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-200'
+                      ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xl hover:shadow-indigo-200 hover:-translate-y-1'
                       : 'bg-slate-100 text-slate-400 cursor-not-allowed'
                   }`}
                 >
-                                   {' '}
-                  {isLastQuestion ? 'Nộp bài & Xem Phân tích' : 'Câu tiếp theo'}
-                                   {' '}
-                  {!isLastQuestion && <ChevronRight className="w-5 h-5" />}     
-                           {' '}
+                  {isLastQuestion ? 'Nộp bài & Xem kết quả' : 'Chuyển sang Câu tiếp theo'}
+                  {!isLastQuestion && <ChevronRight className="w-6 h-6" />}
                 </button>
-                             {' '}
               </div>
-                         {' '}
             </div>
           )}
-                 {' '}
         </div>
-             {' '}
       </div>
     );
   };
 
   const renderAnalysis = () => {
-    // Tính điểm thực tế dựa trên số câu trả lời đúng
     let correctCount = 0;
     currentTestQuestions.forEach((q) => {
       if (answers[q.id] === q.correct) correctCount++;
@@ -1053,115 +687,73 @@ export default function GeometryAICoach() {
     const totalQ = currentTestQuestions.length;
     const accuracy = Math.round((correctCount / totalQ) * 100);
 
-    // Lọc ra các câu học sinh làm sai
-    const wrongQuestions = currentTestQuestions.filter(
-      (q) => answers[q.id] !== q.correct
-    );
+    const wrongQuestions = currentTestQuestions.filter((q) => answers[q.id] !== q.correct);
 
-    // Quy đổi thời gian làm bài từ giây sang phút & giây
     const minutes = Math.floor(timeSpent / 60);
     const seconds = timeSpent % 60;
-    const timeDisplay =
-      minutes > 0 ? `${minutes} phút ${seconds} giây` : `${seconds} giây`;
+    const timeDisplay = minutes > 0 ? `${minutes} phút ${seconds} giây` : `${seconds} giây`;
 
     return (
-      <div className="max-w-4xl mx-auto space-y-6 animate-in slide-in-from-right-8 duration-500">
-        <div className="flex justify-between items-center">
-          <h1 className="text-2xl font-bold text-slate-800 flex items-center gap-2">
-            <BarChart2 className="text-indigo-600" /> Báo cáo Ngày {selectedDay}
+      <div className="max-w-6xl mx-auto space-y-8 animate-in slide-in-from-right-8 duration-500 pb-12">
+        <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-6 rounded-3xl shadow-sm border border-slate-100">
+          <h1 className="text-2xl font-extrabold text-slate-800 flex items-center gap-3">
+            <div className="p-2.5 bg-indigo-50 rounded-xl"><BarChart2 className="text-indigo-600 w-7 h-7" /></div>
+            Báo cáo đánh giá Ngày {selectedDay}
           </h1>
-          <button
-            onClick={() => setCurrentView('dashboard')}
-            className="text-slate-500 hover:text-slate-800 font-medium flex items-center gap-1"
-          >
-            Về Dashboard <ChevronRight className="w-4 h-4" />
+          <button onClick={() => setCurrentView('dashboard')} className="text-slate-500 hover:text-slate-800 font-bold flex items-center gap-2 bg-slate-50 hover:bg-slate-100 px-5 py-2.5 rounded-xl transition-colors">
+            Về trang chủ <ChevronRight className="w-5 h-5" />
           </button>
-        </div>
+        </header>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {/* Score Card */}
-          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex flex-col items-center justify-center text-center">
-            <div className="relative w-32 h-32 mb-4">
-              <svg
-                className="w-full h-full transform -rotate-90"
-                viewBox="0 0 36 36"
-              >
-                <path
-                  className="text-slate-100"
-                  strokeWidth="3"
-                  stroke="currentColor"
-                  fill="none"
-                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                />
-                <path
-                  className={`${
-                    accuracy >= 60 ? 'text-emerald-500' : 'text-orange-500'
-                  }`}
-                  strokeWidth="3"
-                  strokeDasharray={`${accuracy}, 100`}
-                  strokeLinecap="round"
-                  stroke="currentColor"
-                  fill="none"
-                  d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
-                />
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          
+          {/* Cột trái (Score Card) */}
+          <div className="bg-white p-8 rounded-3xl shadow-sm border border-slate-100 flex flex-col items-center justify-center text-center h-full">
+            <div className="relative w-40 h-40 mb-6">
+              <svg className="w-full h-full transform -rotate-90 drop-shadow-sm" viewBox="0 0 36 36">
+                <path className="text-slate-100" strokeWidth="3" strokeLinecap="round" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+                <path className={`${accuracy >= 80 ? 'text-emerald-500' : accuracy >= 50 ? 'text-amber-500' : 'text-red-500'}`} strokeWidth="3.5" strokeDasharray={`${accuracy}, 100`} strokeLinecap="round" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-4xl font-bold text-slate-800">
-                  {correctCount}
-                  <span className="text-xl text-slate-400">/{totalQ}</span>
+                <span className="text-5xl font-black text-slate-800 tracking-tighter">
+                  {correctCount}<span className="text-2xl text-slate-400 font-bold">/{totalQ}</span>
                 </span>
               </div>
             </div>
-            <h3 className="text-lg font-bold text-slate-800">
-              Độ chính xác: {accuracy}%
-            </h3>
-            <p className="text-slate-500 text-sm mt-1">
-              Thời gian: {timeDisplay}
+            <h3 className="text-xl font-extrabold text-slate-800 mb-2">Độ chính xác: {accuracy}%</h3>
+            <p className="text-slate-500 font-medium bg-slate-50 px-4 py-2 rounded-lg border border-slate-100">
+              Thời gian làm bài: <strong className="text-slate-700">{timeDisplay}</strong>
             </p>
           </div>
 
           {/* Cột phải: Chi tiết câu sai & Phân tích AI */}
-          <div className="md:col-span-2 space-y-6">
-            {/* Khối hiển thị chi tiết câu sai */}
+          <div className="lg:col-span-2 space-y-8">
+            
             {wrongQuestions.length > 0 && (
-              <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-                <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2 mb-4">
-                  <RotateCcw className="text-red-500 w-5 h-5" /> Chi tiết các
-                  câu làm sai
+              <div className="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-100">
+                <h3 className="text-xl font-extrabold text-slate-800 flex items-center gap-3 mb-6">
+                  <div className="p-2 bg-red-50 rounded-lg"><RotateCcw className="text-red-500 w-6 h-6" /></div> 
+                  Chi tiết các câu làm sai
                 </h3>
-                <div className="space-y-4 max-h-80 overflow-y-auto pr-2">
+                <div className="space-y-4 max-h-[450px] overflow-y-auto pr-3 custom-scrollbar">
                   {wrongQuestions.map((q) => {
-                    const questionIndex =
-                      currentTestQuestions.findIndex((x) => x.id === q.id) + 1;
-                    const userAnswer =
-                      answers[q.id] !== undefined
-                        ? q.options[answers[q.id]]
-                        : 'Chưa chọn (Bỏ qua)';
+                    const questionIndex = currentTestQuestions.findIndex((x) => x.id === q.id) + 1;
+                    const userAnswer = answers[q.id] !== undefined ? q.options[answers[q.id]] : 'Chưa chọn (Bỏ qua)';
                     const correctAnswer = q.options[q.correct];
 
                     return (
-                      <div
-                        key={q.id}
-                        className="p-4 rounded-xl border border-slate-100 bg-slate-50"
-                      >
-                        <p className="font-semibold text-slate-800 mb-3 text-sm">
-                          <span className="text-red-500 mr-1">
-                            Câu {questionIndex}:
-                          </span>{' '}
-                          {q.text}
+                      <div key={q.id} className="p-5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-white hover:shadow-md transition-all">
+                        <p className="font-bold text-slate-800 mb-4 text-base leading-relaxed">
+                          <span className="text-white bg-red-500 px-2 py-0.5 rounded-md mr-2 text-sm font-black">Câu {questionIndex}</span> {q.text}
                         </p>
-                        <div className="flex flex-col gap-2 text-sm">
-                          <div className="flex items-start gap-2 text-red-600">
-                            <span className="font-bold min-w-[90px]">
-                              Bạn chọn:
-                            </span>
-                            <span className="line-through">{userAnswer}</span>
+                        <div className="flex flex-col sm:flex-row gap-4 text-sm font-medium">
+                          <div className="flex-1 bg-red-50/50 p-3 rounded-xl border border-red-100 flex items-start gap-3">
+                            <span className="text-red-700 font-extrabold whitespace-nowrap">Bạn chọn:</span>
+                            <span className="text-red-600 line-through decoration-red-400 decoration-2">{userAnswer}</span>
                           </div>
-                          <div className="flex items-start gap-2 text-emerald-600">
-                            <span className="font-bold min-w-[90px]">
-                              Đáp án đúng:
-                            </span>
-                            <span>{correctAnswer}</span>
+                          <div className="flex-1 bg-emerald-50/50 p-3 rounded-xl border border-emerald-100 flex items-start gap-3">
+                            <span className="text-emerald-700 font-extrabold whitespace-nowrap">Đáp án đúng:</span>
+                            <span className="text-emerald-700 font-bold">{correctAnswer}</span>
                           </div>
                         </div>
                       </div>
@@ -1171,56 +763,47 @@ export default function GeometryAICoach() {
               </div>
             )}
 
-            {/* AI Analysis Card */}
-            <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
-              <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2 mb-4">
-                <Brain className="text-indigo-500" /> AI Coach Phân tích lỗi
+            {/* AI Analysis */}
+            <div className="bg-white p-6 md:p-8 rounded-3xl shadow-sm border border-slate-100">
+              <h3 className="text-xl font-extrabold text-slate-800 flex items-center gap-3 mb-6">
+                <div className="p-2 bg-indigo-50 rounded-lg"><Brain className="text-indigo-600 w-6 h-6" /></div>
+                AI Coach Phân tích
               </h3>
 
               {accuracy === 100 ? (
-                <div className="p-6 rounded-xl border border-emerald-100 bg-emerald-50 flex flex-col items-center text-center">
-                  <Trophy className="w-12 h-12 text-emerald-500 mb-2" />
-                  <h4 className="font-bold text-emerald-900 text-lg">
-                    Hoàn hảo! Không có lỗi sai nào.
-                  </h4>
-                  <p className="text-emerald-700 mt-2">
-                    Bạn đã nắm rất vững kiến thức bài học hôm nay. Hãy tiếp tục
-                    duy trì phong độ này cho Ngày {selectedDay + 1} nhé!
+                <div className="p-8 rounded-2xl border-2 border-emerald-100 bg-emerald-50 flex flex-col items-center text-center">
+                  <div className="w-20 h-20 bg-white rounded-full flex items-center justify-center shadow-sm mb-4">
+                     <Trophy className="w-10 h-10 text-emerald-500" />
+                  </div>
+                  <h4 className="font-black text-emerald-900 text-2xl mb-2">Hoàn hảo xuất sắc!</h4>
+                  <p className="text-emerald-700 text-lg font-medium">
+                    Không có một lỗi sai nào. Bạn đã nắm rất vững nền tảng bài học hôm nay. Sẵn sàng cho thử thách khó hơn ở Ngày {selectedDay < 30 ? selectedDay + 1 : 30} nhé!
                   </p>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="p-4 rounded-xl border border-red-100 bg-red-50 flex items-start gap-4">
-                    <div className="p-2 bg-red-100 rounded-lg text-red-600">
-                      <AlertTriangle className="w-5 h-5" />
+                  <div className="p-5 rounded-2xl border border-red-100 bg-red-50 flex items-start gap-4">
+                    <div className="p-3 bg-red-100 rounded-xl text-red-600 shadow-sm mt-1">
+                      <AlertTriangle className="w-6 h-6" />
                     </div>
                     <div>
-                      <h4 className="font-bold text-red-900">
-                        Sai các câu về:{' '}
-                        {currentTestQuestions.find(
-                          (q) => answers[q.id] !== q.correct
-                        )?.topic || 'Kiến thức chung'}
+                      <h4 className="font-extrabold text-red-900 text-lg mb-1">
+                        Phân tích lỗ hổng: {currentTestQuestions.find((q) => answers[q.id] !== q.correct)?.topic || 'Kiến thức chung'}
                       </h4>
-                      <p className="text-sm text-red-700 mt-1">
-                        <strong>Chuẩn đoán AI:</strong> Có vẻ bạn bị nhầm lẫn
-                        tính chất phần này. Đây là lỗi do chưa vững lý thuyết cơ
-                        bản.
+                      <p className="text-base text-red-700 font-medium leading-relaxed">
+                        <strong className="font-black">Chuẩn đoán AI:</strong> Hệ thống nhận thấy bạn hay bị nhầm lẫn tính chất trong phần chuyên đề này. Đây thường là lỗi do chưa nắm chắc định lý cơ bản, hãy ôn tập lại phần lý thuyết liên quan nhé.
                       </p>
                     </div>
                   </div>
 
-                  <div className="p-4 rounded-xl border border-orange-100 bg-orange-50 flex items-start gap-4">
-                    <div className="p-2 bg-orange-100 rounded-lg text-orange-600">
-                      <Shield className="w-5 h-5" />
+                  <div className="p-5 rounded-2xl border border-orange-100 bg-orange-50 flex items-start gap-4">
+                    <div className="p-3 bg-orange-100 rounded-xl text-orange-600 shadow-sm mt-1">
+                      <Shield className="w-6 h-6" />
                     </div>
                     <div>
-                      <h4 className="font-bold text-orange-900">
-                        Gợi ý luyện tập thêm
-                      </h4>
-                      <p className="text-sm text-orange-700 mt-1">
-                        <strong>Khuyến nghị:</strong> Bạn nên vẽ hình ra nháp
-                        cẩn thận hơn trước khi chọn đáp án để tránh lỗi chủ
-                        quan.
+                      <h4 className="font-extrabold text-orange-900 text-lg mb-1">Gợi ý chiến thuật</h4>
+                      <p className="text-base text-orange-700 font-medium leading-relaxed">
+                        <strong className="font-black">Khuyến nghị:</strong> Bạn nên vẽ hình ra nháp cẩn thận hơn, đánh dấu các góc và cạnh rõ ràng trước khi chọn đáp án để tránh lỗi chủ quan không đáng có.
                       </p>
                     </div>
                   </div>
@@ -1230,29 +813,22 @@ export default function GeometryAICoach() {
           </div>
         </div>
 
-        {/* Spaced Review Action */}
-        <div className="bg-indigo-900 rounded-2xl p-6 text-white flex flex-col md:flex-row items-center justify-between gap-4 shadow-xl">
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-white/10 rounded-xl backdrop-blur-sm">
-              <RotateCcw className="w-8 h-8 text-indigo-300" />
+        {/* Action Bottom Bar */}
+        <div className="bg-gradient-to-r from-indigo-800 to-indigo-950 rounded-3xl p-6 md:p-8 text-white flex flex-col md:flex-row items-center justify-between gap-6 shadow-2xl">
+          <div className="flex items-center gap-5 text-center md:text-left">
+            <div className="p-4 bg-white/10 rounded-2xl backdrop-blur-md hidden sm:block">
+              <RotateCcw className="w-8 h-8 text-indigo-200" />
             </div>
             <div>
-              <h3 className="text-xl font-bold text-white mb-1">
-                Cập nhật Lộ trình
-              </h3>
-              <p className="text-indigo-200 text-sm">
-                Kết quả Ngày {selectedDay} đã được lưu lại. Các kiến thức bạn
-                còn yếu sẽ xuất hiện lại vào{' '}
-                <strong className="text-white">
-                  Ngày {selectedDay + 3 > 30 ? 30 : selectedDay + 3}
-                </strong>{' '}
-                để kiểm tra trí nhớ dài hạn.
+              <h3 className="text-2xl font-black text-white mb-2">Đã cập nhật Lộ trình AI</h3>
+              <p className="text-indigo-200 text-base font-medium max-w-xl">
+                Dữ liệu Ngày {selectedDay} đã được đồng bộ. Các chuyên đề bạn làm sai hôm nay sẽ được AI đưa vào vòng lặp ôn tập tự động vào <strong className="text-white bg-white/20 px-2 py-0.5 rounded">Ngày {selectedDay + 3 > 30 ? 30 : selectedDay + 3}</strong> để khắc sâu trí nhớ.
               </p>
             </div>
           </div>
           <button
             onClick={() => handleFinishTest(correctCount, totalQ)}
-            className="bg-white text-indigo-900 font-bold px-6 py-3 rounded-xl hover:bg-indigo-50 transition-colors whitespace-nowrap"
+            className="w-full md:w-auto bg-white text-indigo-900 font-extrabold px-8 py-4 rounded-2xl hover:bg-indigo-50 transition-all shadow-xl hover:shadow-white/20 hover:-translate-y-1 whitespace-nowrap text-lg"
           >
             Hoàn tất Ngày {selectedDay}
           </button>
@@ -1261,38 +837,39 @@ export default function GeometryAICoach() {
     );
   };
 
-  // --- HIỂN THỊ MÀN HÌNH ĐĂNG NHẬP NẾU CHƯA CÓ USER ---
   if (isAuthChecking) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        Đang kiểm tra dữ liệu...
+        <div className="flex flex-col items-center gap-4">
+           <div className="w-12 h-12 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin"></div>
+           <p className="text-slate-500 font-bold animate-pulse">Đang kiểm tra dữ liệu...</p>
+        </div>
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
-        <div className="bg-white p-8 rounded-2xl shadow-lg max-w-md w-full text-center space-y-6">
-          <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center mx-auto">
-            <Brain className="w-8 h-8 text-indigo-600" />
+      <div className="min-h-screen bg-gradient-to-br from-indigo-50 via-white to-purple-50 flex flex-col items-center justify-center p-4">
+        <div className="bg-white p-10 rounded-[2rem] shadow-2xl border border-slate-100 max-w-md w-full text-center space-y-8 animate-in zoom-in duration-500">
+          <div className="w-20 h-20 bg-indigo-100 rounded-3xl flex items-center justify-center mx-auto rotate-3 hover:rotate-0 transition-transform duration-300 shadow-inner">
+            <Brain className="w-10 h-10 text-indigo-600" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-slate-800">
+            <h1 className="text-3xl font-black text-slate-800 mb-3 tracking-tight">
               AI Geometry Coach
             </h1>
-            <p className="text-slate-500 mt-2">
-              Đăng nhập để lưu tiến độ học tập và phân tích năng lực cá nhân hóa
-              của bạn.
+            <p className="text-slate-500 font-medium text-base leading-relaxed px-4">
+              Nền tảng luyện tập Toán Hình học thông minh. Đăng nhập để lưu tiến trình và nhận giáo án cá nhân hóa.
             </p>
           </div>
           <button
             onClick={handleLogin}
-            className="w-full flex items-center justify-center gap-3 bg-white border border-slate-200 text-slate-700 font-semibold py-3 px-4 rounded-xl hover:bg-slate-50 transition-colors shadow-sm"
+            className="w-full flex items-center justify-center gap-4 bg-white border-2 border-slate-200 text-slate-800 font-extrabold py-4 px-6 rounded-2xl hover:bg-slate-50 hover:border-slate-300 transition-all shadow-sm hover:shadow-md"
           >
             <img
               src="https://www.svgrepo.com/show/475656/google-color.svg"
-              className="w-5 h-5"
+              className="w-6 h-6"
               alt="Google"
             />
             Tiếp tục với Google
@@ -1303,10 +880,10 @@ export default function GeometryAICoach() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 font-sans p-4 md:p-8">
-            {currentView === 'dashboard' && renderDashboard()}     {' '}
-      {currentView === 'test' && renderTest()}     {' '}
-      {currentView === 'analysis' && renderAnalysis()}   {' '}
+    <div className="min-h-screen bg-slate-50/80 font-sans p-4 md:p-8 pt-6 md:pt-10 text-slate-800">
+      {currentView === 'dashboard' && renderDashboard()}
+      {currentView === 'test' && renderTest()}
+      {currentView === 'analysis' && renderAnalysis()}
     </div>
   );
 }
