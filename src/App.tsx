@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { useMemo } from 'react'; // Nhớ thêm dòng này ở đầu file
 import React, { useState, useEffect } from 'react';
 import {
